@@ -190,7 +190,7 @@ function createApiErrorHandler() {
     if (error && error.type === 'entity.too.large') {
       return failure(response, 413, 'PAYLOAD_TOO_LARGE', 'The JSON request body is too large.');
     }
-    if (error && (error.type === 'entity.parse.failed' || error instanceof SyntaxError)) {
+    if (error && error.type === 'entity.parse.failed') {
       return failure(response, 400, 'MALFORMED_JSON', 'The request body must contain valid JSON.');
     }
 
@@ -204,8 +204,11 @@ function createApiErrorHandler() {
       if (error.code.endsWith('_AND_STATUS_UPDATE_FAILED')) {
         return failure(response, 500, 'INTERNAL_ERROR', 'The scan failed and its status could not be saved.', error.scanId);
       }
-      if (error.code === 'INVALID_TARGET' || validationErrors.has(causeCode)) {
-        return failure(response, 400, causeCode || error.code, 'The target is invalid or not allowed.', error.scanId);
+      if (error.code === 'INVALID_TARGET') {
+        return failure(response, 400, 'INVALID_TARGET', 'The target is invalid or not allowed.', error.scanId);
+      }
+      if (validationErrors.has(causeCode)) {
+        return failure(response, 400, causeCode, 'The target is invalid or not allowed.', error.scanId);
       }
       if (causeCode === 'REQUEST_TIMEOUT') {
         return failure(response, 504, 'UPSTREAM_TIMEOUT', 'The target did not respond in time.', error.scanId);

@@ -178,6 +178,26 @@ test('POST /api/scans distinguishes invalid targets and includes a safe failed s
   assert.equal(calls.runScan.length, 1);
 });
 
+test('POST /api/scans uses a stable error code for malformed target URLs', async (t) => {
+  const { server } = await startApi(t, {
+    runScan: async () => {
+      throw new ScanServiceError('INVALID_TARGET', 'private parser detail', {
+        cause: new TypeError('private URL parser detail'),
+      });
+    },
+  });
+
+  const response = await request(server, {
+    method: 'POST',
+    path: '/api/scans',
+    body: jsonBody({ target: 'not a URL', authorized: true }),
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error.code, 'INVALID_TARGET');
+  assert.equal(JSON.stringify(response.body).includes('private'), false);
+});
+
 test('POST /api/scans returns 502 or 504 for upstream failures without exposing details', async (t) => {
   const { server } = await startApi(t, {
     runScan: async () => {
