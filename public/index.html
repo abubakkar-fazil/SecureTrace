@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="SecureTrace security audit dashboard for authorized website scans and findings.">
+    <meta name="theme-color" content="#0B1120">
+    <title>SecureTrace | Security Audit Dashboard</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <a class="brand" href="#overview" aria-label="SecureTrace dashboard home">
+        <span class="brand-mark" aria-hidden="true">ST</span>
+        <span>SecureTrace</span>
+      </a>
+      <p class="header-description">Web application security audit dashboard</p>
+    </header>
+
+    <div class="app-layout">
+      <aside class="sidebar" aria-label="Dashboard sidebar">
+        <nav aria-label="Main navigation">
+          <h2 class="sidebar-heading">Workspace</h2>
+          <ul>
+            <li><a href="#overview" aria-current="page">Dashboard</a></li>
+            <li><a href="#new-scan">New Scan</a></li>
+            <li><a href="#scan-history">Scan History</a></li>
+            <li><a href="#scan-details">Scan Details</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <main id="main-content" class="main-content">
+        <section id="overview" aria-labelledby="overview-heading">
+          <header class="section-header">
+            <div>
+              <p class="eyebrow">Workspace overview</p>
+              <h1 id="overview-heading">Security Dashboard</h1>
+              <p>Review authorized scans and their security findings.</p>
+            </div>
+            <a class="primary-action" href="#new-scan">Start a scan</a>
+          </header>
+
+          <section aria-labelledby="scan-summary-heading">
+            <h2 id="scan-summary-heading">Scan Summary</h2>
+            <p id="dashboard-stats-state" role="status" aria-live="polite">Dashboard statistics are loading.</p>
+            <dl class="summary-list">
+              <div>
+                <dt>Total scans</dt>
+                <dd id="total-scans">—</dd>
+              </div>
+              <div>
+                <dt>Completed</dt>
+                <dd id="completed-scans">—</dd>
+              </div>
+              <div>
+                <dt>Failed</dt>
+                <dd id="failed-scans">—</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section aria-labelledby="severity-heading">
+            <h2 id="severity-heading">Findings by Severity</h2>
+            <dl class="severity-list">
+              <div><dt>Critical</dt><dd id="critical-findings">—</dd></div>
+              <div><dt>High</dt><dd id="high-findings">—</dd></div>
+              <div><dt>Medium</dt><dd id="medium-findings">—</dd></div>
+              <div><dt>Low</dt><dd id="low-findings">—</dd></div>
+              <div><dt>Informational</dt><dd id="info-findings">—</dd></div>
+            </dl>
+          </section>
+
+          <section aria-labelledby="recent-activity-heading">
+            <h2 id="recent-activity-heading">Recent Scan Activity</h2>
+            <p id="recent-scans-empty">Scan activity will appear here when available.</p>
+            <ul id="recent-scans" aria-label="Recent scans"></ul>
+          </section>
+        </section>
+
+        <section id="new-scan" aria-labelledby="new-scan-heading">
+          <header>
+            <p class="eyebrow">Authorized assessment</p>
+            <h2 id="new-scan-heading">New Scan</h2>
+            <p>Only scan websites you own or have permission to assess.</p>
+            <p>This confirmation records your permission statement; it does not authenticate you or verify ownership.</p>
+          </header>
+
+          <form id="scan-form" class="scan-form-fields">
+            <div>
+              <label for="target-url">Website URL</label>
+              <input id="target-url" name="target" type="url" placeholder="https://example.com" autocomplete="url" required>
+            </div>
+            <div>
+              <input id="authorization-confirmation" name="authorized" type="checkbox" value="true" required>
+              <label for="authorization-confirmation">I confirm that I am authorized to scan this website.</label>
+            </div>
+            <button id="start-scan-button" type="submit">Start Scan</button>
+            <p id="scan-state" role="status" aria-live="polite">Scan submission will be available in a later dashboard update.</p>
+          </form>
+        </section>
+
+        <section id="scan-history" aria-labelledby="scan-history-heading">
+          <header>
+            <p class="eyebrow">Activity</p>
+            <h2 id="scan-history-heading">Scan History</h2>
+            <p>Review previous scans and open their saved results.</p>
+          </header>
+
+          <div class="table-container" role="region" aria-label="Scan history table. Scroll horizontally to view all columns." tabindex="0">
+            <table>
+              <caption>Previous SecureTrace scans</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Scan ID</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Created</th>
+                  <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="scan-history-rows">
+                <tr>
+                  <td colspan="5">Scan history will appear here when available.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <nav class="pagination" aria-label="Scan history pages">
+            <button id="previous-page" type="button" disabled>Previous</button>
+            <span id="page-status" aria-live="polite">Page 1</span>
+            <button id="next-page" type="button" disabled>Next</button>
+          </nav>
+        </section>
+
+        <section id="scan-details" aria-labelledby="scan-details-heading">
+          <header>
+            <p class="eyebrow">Persisted results</p>
+            <h2 id="scan-details-heading">Scan Details</h2>
+          </header>
+          <p id="scan-details-empty" role="status" aria-live="polite">Select a scan from history to review its details.</p>
+          <dl id="scan-metadata" aria-label="Selected scan information"></dl>
+
+          <section aria-labelledby="findings-heading">
+            <h3 id="findings-heading">Security Findings</h3>
+            <p id="findings-empty" role="status" aria-live="polite">Findings for the selected scan will appear here.</p>
+            <ul id="scan-findings" aria-label="Findings for the selected scan"></ul>
+          </section>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

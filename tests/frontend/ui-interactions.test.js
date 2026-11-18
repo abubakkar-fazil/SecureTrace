@@ -1,0 +1,248 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+
+const publicDirectory = path.join(__dirname, '..', '..', 'public');
+const appScript = fs.readFileSync(path.join(publicDirectory, 'app.js'), 'utf8');
+const html = fs.readFileSync(path.join(publicDirectory, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(publicDirectory, 'styles.css'), 'utf8');
+
+class MockElement {
+  constructor(tagName = 'div', id = '') {
+    this.tagName = tagName;
+    this.id = id;
+    this.children = [];
+    this.listeners = {};
+    this.attributes = {};
+    this.dataset = {};
+    this.textContent = '';
+    this.value = '';
+    this.checked = false;
+    this.disabled = false;
+    this.hidden = false;
+  }
+
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  append(...elements) { this.children.push(...elements); }
+  replaceChildren(...elements) { this.children = []; this.append(...elements); }
+  contains(element) { return this.children.includes(element); }
+  reportValidity() { return this.valid; }
+}
+
+function jsonResponse(data, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    async json() { return data; },
+  };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function createDashboard(fetchImplementation) {
+  const ids = [
+    'scan-form', 'start-scan-button', 'target-url', 'authorization-confirmation', 'scan-state',
+    'scan-history-rows', 'previous-page', 'next-page', 'page-status', 'scan-details-empty',
+    'scan-metadata', 'findings-empty', 'scan-findings', 'dashboard-stats-state', 'total-scans',
+    'completed-scans', 'failed-scans', 'critical-findings', 'high-findings', 'medium-findings',
+    'low-findings', 'info-findings', 'recent-scans', 'recent-scans-empty',
+  ];
+  const elements = Object.fromEntries(ids.map((id) => [id, new MockElement('div', id)]));
+  elements['scan-form'].tagName = 'form';
+  elements['scan-form'].valid = true;
+  elements['scan-history-rows'].tagName = 'tbody';
+  const links = ['#overview', '#new-scan', '#scan-history', '#scan-details'].map((hash) => {
+    const link = new MockElement('a');
+    link.hash = hash;
+    return link;
+  });
+  const windowListeners = {};
+
+  const context = {
+    document: {
+      getElementById(id) { return elements[id]; },
+      createElement(tagName) { return new MockElement(tagName); },
+      querySelectorAll() { return links; },
+    },
+    window: {
+      location: { hash: '' },
+      addEventListener(name, callback) { windowListeners[name] = callback; },
+    },
+    fetch: fetchImplementation,
+    Intl,
+    Date,
+    Number,
+    setTimeout,
+  };
+
+  vm.runInNewContext(appScript, context, { filename: 'public/app.js' });
+  return { elements, links, window: context.window, windowListeners };
+}
+
+async function waitFor(predicate, message) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  assert.fail(`Timed out waiting for ${message}`);
+}
+
+test('scan form blocks invalid input and missing authorization before making a request', async () => {
+  let postCount = 0;
+  const dashboard = createDashboard(async (url, options = {}) => {
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [], pagination: { limit: 100, offset: 0 } } });
+    }
+    if (url === '/api/scans' && options.method === 'POST') postCount += 1;
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  await waitFor(() => dashboard.elements['dashboard-stats-state'].textContent === 'No scans have been saved yet.', 'initial dashboard');
+
+  dashboard.elements['scan-form'].valid = false;
+  await dashboard.elements['scan-form'].listeners.submit({ preventDefault() {} });
+  dashboard.elements['scan-form'].valid = true;
+  dashboard.elements['authorization-confirmation'].checked = false;
+  await dashboard.elements['scan-form'].listeners.submit({ preventDefault() {} });
+
+  assert.equal(postCount, 0);
+  assert.match(html, /id="target-url"[^>]*type="url"[^>]*required/);
+  assert.match(html, /id="authorization-confirmation"[^>]*type="checkbox"[^>]*required/);
+});
+
+test('valid submission disables duplicates, shows progress, then restores the button on success', async () => {
+  const post = deferred();
+  let postCount = 0;
+  const dashboard = createDashboard(async (url, options = {}) => {
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [], pagination: { limit: 100, offset: 0 } } });
+    }
+    if (url === '/api/scans' && options.method === 'POST') {
+      postCount += 1;
+      return post.promise;
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  await waitFor(() => dashboard.elements['dashboard-stats-state'].textContent === 'No scans have been saved yet.', 'initial dashboard');
+
+  dashboard.elements['target-url'].value = 'https://authorized.example';
+  dashboard.elements['authorization-confirmation'].checked = true;
+  const submit = dashboard.elements['scan-form'].listeners.submit;
+  const firstSubmission = submit({ preventDefault() {} });
+  await waitFor(() => dashboard.elements['start-scan-button'].disabled, 'disabled submit button');
+  assert.match(dashboard.elements['scan-state'].textContent, /Scan is running/);
+
+  await submit({ preventDefault() {} });
+  assert.equal(postCount, 1, 'a second submission must not start while the first is pending');
+
+  post.resolve(jsonResponse({
+    success: true,
+    data: {
+      scan: {
+        id: 12,
+        target: 'https://authorized.example',
+        scan_type: 'website',
+        status: 'completed',
+        created_at: '2026-11-17T10:00:00.000Z',
+        completed_at: '2026-11-17T10:00:01.000Z',
+        findings: [],
+      },
+    },
+  }, 201));
+  await firstSubmission;
+
+  assert.match(dashboard.elements['scan-state'].textContent, /completed successfully/);
+  assert.equal(dashboard.elements['start-scan-button'].disabled, false);
+  assert.equal(dashboard.elements['total-scans'].textContent, '1');
+});
+
+test('failed submission shows a safe message and restores the submit button', async () => {
+  const dashboard = createDashboard(async (url, options = {}) => {
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [], pagination: { limit: 100, offset: 0 } } });
+    }
+    if (url === '/api/scans' && options.method === 'POST') {
+      throw new Error('Private server path /srv/securetrace/data.db');
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  await waitFor(() => dashboard.elements['dashboard-stats-state'].textContent === 'No scans have been saved yet.', 'initial dashboard');
+
+  dashboard.elements['target-url'].value = 'https://authorized.example';
+  dashboard.elements['authorization-confirmation'].checked = true;
+  await dashboard.elements['scan-form'].listeners.submit({ preventDefault() {} });
+
+  assert.match(dashboard.elements['scan-state'].textContent, /could not complete the scan/i);
+  assert.equal(dashboard.elements['scan-state'].textContent.includes('/srv/securetrace'), false);
+  assert.equal(dashboard.elements['start-scan-button'].disabled, false);
+});
+
+test('scan history pagination shows the next and previous pages with correct button states', async () => {
+  const scans = Array.from({ length: 21 }, (_, index) => ({
+    id: index + 1,
+    target: `https://site-${index + 1}.example`,
+    scan_type: 'website',
+    status: 'completed',
+    created_at: `2026-11-17T10:00:${String(index).padStart(2, '0')}.000Z`,
+    completed_at: `2026-11-17T10:01:${String(index).padStart(2, '0')}.000Z`,
+  }));
+  const dashboard = createDashboard(async (url) => {
+    const requestUrl = new URL(`http://securetrace.local${url}`);
+    if (requestUrl.pathname === '/api/scans') {
+      const offset = Number(requestUrl.searchParams.get('offset'));
+      const limit = Number(requestUrl.searchParams.get('limit'));
+      return jsonResponse({
+        success: true,
+        data: { scans: scans.slice(offset, offset + limit), pagination: { limit, offset } },
+      });
+    }
+    const findingMatch = requestUrl.pathname.match(/^\/api\/scans\/(\d+)\/findings$/);
+    if (findingMatch) {
+      return jsonResponse({ success: true, data: { scan_id: Number(findingMatch[1]), findings: [] } });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  await waitFor(() => dashboard.elements['dashboard-stats-state'].textContent === 'Statistics include all scans in history.', 'dashboard statistics');
+
+  const rows = dashboard.elements['scan-history-rows'];
+  assert.equal(rows.children.length, 20);
+  assert.equal(rows.children[0].children[0].textContent, '21');
+  assert.equal(dashboard.elements['previous-page'].disabled, true);
+  assert.equal(dashboard.elements['next-page'].disabled, false);
+
+  dashboard.elements['next-page'].listeners.click();
+  assert.equal(dashboard.elements['page-status'].textContent, 'Page 2');
+  assert.equal(rows.children.length, 1);
+  assert.equal(rows.children[0].children[0].textContent, '1');
+  assert.equal(dashboard.elements['previous-page'].disabled, false);
+  assert.equal(dashboard.elements['next-page'].disabled, true);
+
+  dashboard.elements['previous-page'].listeners.click();
+  assert.equal(dashboard.elements['page-status'].textContent, 'Page 1');
+  assert.equal(rows.children.length, 20);
+});
+
+test('navigation updates its current-page marker and responsive layout rules cover requested widths', () => {
+  const dashboard = createDashboard(async () => jsonResponse({ success: true, data: { scans: [] } }));
+  dashboard.window.location.hash = '#scan-history';
+  dashboard.windowListeners.hashchange();
+
+  assert.equal(dashboard.links.find((link) => link.hash === '#scan-history').attributes['aria-current'], 'page');
+  assert.equal(dashboard.links.find((link) => link.hash === '#overview').attributes['aria-current'], undefined);
+  const breakpoints = Array.from(css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g), (match) => Number(match[1]));
+  assert.deepEqual(breakpoints, [1050, 760, 420]);
+  assert.deepEqual(breakpoints.filter((width) => width >= 1440), [], '1440px uses the desktop base layout');
+  assert.deepEqual(breakpoints.filter((width) => width >= 768), [1050], '768px uses the tablet layout');
+  assert.deepEqual(breakpoints.filter((width) => width >= 375), [1050, 760, 420], '375px uses the mobile layout');
+  assert.match(css, /\.table-container\s*\{[^}]*overflow-x:\s*auto/s);
+  assert.match(css, /\.table-container:focus-visible\s*\{[^}]*outline:/s);
+  assert.match(css, /\.sidebar nav ul\s*\{[^}]*overflow-x:\s*auto/s);
+});
