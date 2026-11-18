@@ -54,6 +54,27 @@ test('database initialization creates all expected tables and enables foreign ke
   assert.deepEqual(tables, ['findings', 'remediation_notes', 'scans', 'sqlite_sequence']);
 });
 
+test('database initialization and reopening enforce owner-only POSIX permissions', { skip: process.platform === 'win32' }, (t) => {
+  const { db, databasePath, directory } = createTemporaryDatabase(t);
+
+  assert.equal(fs.statSync(directory).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(databasePath).mode & 0o777, 0o600);
+
+  db.close();
+  fs.chmodSync(directory, 0o755);
+  fs.chmodSync(databasePath, 0o644);
+  assert.throws(() => createDatabase(databasePath), /owner-only permissions/);
+
+  fs.chmodSync(directory, 0o700);
+  const reopenedDatabase = createDatabase(databasePath);
+  t.after(() => {
+    if (reopenedDatabase.open) reopenedDatabase.close();
+  });
+
+  assert.equal(fs.statSync(directory).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(databasePath).mode & 0o777, 0o600);
+});
+
 test('scans can be created, retrieved, and listed', (t) => {
   const { repositories } = createTemporaryDatabase(t);
 
