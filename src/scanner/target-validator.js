@@ -2,6 +2,23 @@ const dns = require('node:dns').promises;
 const net = require('node:net');
 const { ScannerError } = require('./errors');
 
+const DEFAULT_DNS_TIMEOUT_MS = 5_000;
+const DNS_TIMEOUT_MESSAGE = 'The target hostname could not be resolved before the scan deadline.';
+
+function lookupWithTimeout(lookup, hostname, timeoutMs) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.reject(new ScannerError('REQUEST_TIMEOUT', DNS_TIMEOUT_MESSAGE));
+  }
+
+  let timeout;
+  const lookupPromise = Promise.resolve().then(() => lookup(hostname, { all: true, verbatim: true }));
+  const timeoutPromise = new Promise((resolve, reject) => {
+    timeout = setTimeout(() => reject(new ScannerError('REQUEST_TIMEOUT', DNS_TIMEOUT_MESSAGE)), timeoutMs);
+  });
+
+  return Promise.race([lookupPromise, timeoutPromise]).finally(() => clearTimeout(timeout));
+}
+
 function ipv4ToNumber(address) {
   return address.split('.').reduce((value, part) => ((value * 256) + Number(part)) >>> 0, 0);
 }
@@ -114,6 +131,7 @@ async function validateTarget(target, {
   authorized = false,
   productionMode = true,
   lookup = dns.lookup,
+  timeoutMs = DEFAULT_DNS_TIMEOUT_MS,
 } = {}) {
   if (authorized !== true) {
     throw new ScannerError('AUTHORIZATION_REQUIRED', 'Confirm that you are authorized to scan this target.');
@@ -145,8 +163,11 @@ async function validateTarget(target, {
   try {
     addresses = directFamily
       ? [{ address: hostname, family: directFamily }]
-      : await lookup(hostname, { all: true, verbatim: true });
+      : await lookupWithTimeout(lookup, hostname, timeoutMs);
   } catch (error) {
+    if (error instanceof ScannerError && error.code === 'REQUEST_TIMEOUT') {
+      throw error;
+    }
     throw new ScannerError('DNS_RESOLUTION_FAILED', 'The target hostname could not be resolved.', { cause: error });
   }
 
@@ -183,4 +204,5 @@ async function validateTarget(target, {
 module.exports = {
   validateTarget,
   isForbiddenAddress,
+  DEFAULT_DNS_TIMEOUT_MS,
 };

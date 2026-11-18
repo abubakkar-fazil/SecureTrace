@@ -38,6 +38,14 @@ test('rejects empty and malformed DNS responses', async () => {
   }), { code: 'DNS_RESOLUTION_FAILED' });
 });
 
+test('returns a controlled timeout when DNS lookup does not settle', async () => {
+  await assert.rejects(validateTarget('https://example.test', {
+    authorized: true,
+    timeoutMs: 10,
+    lookup: () => new Promise(() => {}),
+  }), { code: 'REQUEST_TIMEOUT' });
+});
+
 test('rejects restricted IPv4, IPv6, and IPv4-mapped IPv6 addresses', () => {
   for (const address of ['127.0.0.1', '10.2.3.4', '169.254.1.2', '224.0.0.1', '192.0.2.4']) {
     assert.ok(isForbiddenAddress(address, { productionMode: true }), `${address} should be rejected`);

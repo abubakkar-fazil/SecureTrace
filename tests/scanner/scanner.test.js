@@ -96,6 +96,33 @@ test('returns controlled timeout and network errors', async () => {
   await assert.rejects(failedClient(validatedTarget()), { code: 'NETWORK_ERROR' });
 });
 
+test('overall scan deadline stops after DNS timeout and ignores a late DNS result', async () => {
+  let finishValidation;
+  let httpCalls = 0;
+  const delayedValidation = new Promise((resolve) => { finishValidation = resolve; });
+  const scanner = createScanner({
+    scanDeadlineMs: 20,
+    validator: () => delayedValidation,
+    httpClient: async () => {
+      httpCalls += 1;
+      return { statusCode: 200, headers: {} };
+    },
+  });
+
+  await assert.rejects(scanner('https://example.test', { authorized: true }), { code: 'REQUEST_TIMEOUT' });
+  finishValidation(validatedTarget());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(httpCalls, 0, 'late DNS validation must not start an HTTP request');
+});
+
+test('HTTP request timeout is capped by the remaining scan deadline', async () => {
+  const mock = createMockRequestModule({ delayMs: 30 });
+  const client = createHttpClient({ httpsModule: mock.module, timeoutMs: 100 });
+
+  await assert.rejects(client(validatedTarget(), { timeoutMs: 5 }), { code: 'REQUEST_TIMEOUT' });
+  assert.equal(mock.requests.length, 1);
+});
+
 test('orchestrates one validated request and returns structured findings without raw headers', async () => {
   let validationCalls = 0;
   let httpCalls = 0;

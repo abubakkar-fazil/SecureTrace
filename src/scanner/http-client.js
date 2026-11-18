@@ -12,9 +12,16 @@ function createHttpClient({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
 } = {}) {
-  return function retrieveResponse(validatedTarget) {
+  return function retrieveResponse(validatedTarget, { timeoutMs: requestedTimeoutMs } = {}) {
     const transport = validatedTarget.protocol === 'https:' ? httpsModule : httpModule;
     const selectedAddress = validatedTarget.selectedAddress;
+    const effectiveTimeoutMs = requestedTimeoutMs === undefined
+      ? timeoutMs
+      : Math.min(timeoutMs, requestedTimeoutMs);
+
+    if (!Number.isFinite(effectiveTimeoutMs) || effectiveTimeoutMs <= 0) {
+      return Promise.reject(new ScannerError('REQUEST_TIMEOUT', 'The scan deadline has expired.'));
+    }
 
     if (!selectedAddress || !net.isIP(selectedAddress.address)) {
       return Promise.reject(new ScannerError('INVALID_VALIDATED_TARGET', 'A validated IP address is required.'));
@@ -111,7 +118,7 @@ function createHttpClient({
         timeout = setTimeout(() => {
           const error = new ScannerError('REQUEST_TIMEOUT', 'The target did not respond before the request timeout.');
           request.destroy(error);
-        }, timeoutMs);
+        }, effectiveTimeoutMs);
         request.end();
       } catch (error) {
         finish(new ScannerError('NETWORK_ERROR', 'The target request could not be started.', { cause: error }));
