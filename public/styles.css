@@ -330,11 +330,19 @@ button:disabled {
   background: var(--page);
 }
 
+.severity-list > div {
+  padding: 14px;
+}
+
 .summary-list dt,
 .severity-list dt {
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 600;
+}
+
+.severity-list dt {
+  overflow-wrap: anywhere;
 }
 
 .summary-list dd,
@@ -713,8 +721,8 @@ td button {
     grid-template-columns: 218px minmax(0, 1fr);
   }
 
-  .severity-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  #overview {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .summary-list > div,
@@ -723,7 +731,13 @@ td button {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1450px) {
+  .severity-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 850px) {
   html {
     scroll-padding-top: 24px;
   }
@@ -765,32 +779,28 @@ td button {
   }
 
   .sidebar nav ul {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: thin;
   }
 
   .sidebar nav li {
-    flex: 0 0 auto;
+    min-width: 0;
   }
 
   .sidebar nav a {
     min-height: 39px;
     padding: 8px 11px;
     font-size: 0.82rem;
-    white-space: nowrap;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .main-content {
     gap: 16px;
     padding: 20px 16px 32px;
-  }
-
-  #overview {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
   }
 
   .section-header {
@@ -839,6 +849,10 @@ td button {
 }
 
 @media (max-width: 420px) {
+  .sidebar nav ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .app-header {
     align-items: flex-start;
     flex-direction: column;
