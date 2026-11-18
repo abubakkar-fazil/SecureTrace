@@ -1,13 +1,15 @@
 const express = require('express');
 const helmet = require('helmet');
+const path = require('node:path');
 const { createDatabase } = require('./db/database');
 const { createRepositories } = require('./db/repositories');
 const { createScanService } = require('./services/scan-service');
 const { createScanRouter, createApiErrorHandler } = require('./routes/scan-routes');
+const { createScanner } = require('./scanner/scanner');
+const { createScanLimiter } = require('./middleware/scan-limiter');
+const { loadConfig } = require('./config');
 
-const port = process.env.PORT || 3000;
-
-function createApp({ scanService, repositories } = {}) {
+function createApp({ scanService, repositories, scanLimiter } = {}) {
   const app = express();
 
   // Add common security-related HTTP headers and bound JSON parsing.
@@ -22,8 +24,12 @@ function createApp({ scanService, repositories } = {}) {
   });
 
   if (scanService && repositories) {
-    app.use('/api/scans', createScanRouter({ scanService, repositories }));
+    app.use('/api/scans', createScanRouter({ scanService, repositories, scanLimiter }));
   }
+
+  // Serve the dashboard after API routes so it cannot shadow backend endpoints.
+  const publicDirectory = path.join(__dirname, '..', 'public');
+  app.use(express.static(publicDirectory));
 
   // Keep unknown API and page routes predictable for clients.
   app.use((request, response) => {
@@ -42,13 +48,22 @@ const app = createApp();
 app.createApp = createApp;
 
 if (require.main === module) {
+  const config = loadConfig();
   const db = createDatabase();
   const repositories = createRepositories(db);
-  const scanService = createScanService({ repositories });
-  const productionApp = createApp({ scanService, repositories });
+  const scanService = createScanService({
+    repositories,
+    scanner: createScanner({ scanDeadlineMs: config.scanDeadlineMs }),
+  });
+  const scanLimiter = createScanLimiter({
+    requestLimit: config.scanRequestLimit,
+    windowMs: config.scanRequestWindowMs,
+    maxConcurrentScans: config.maxConcurrentScans,
+  });
+  const productionApp = createApp({ scanService, repositories, scanLimiter });
 
-  productionApp.listen(port, () => {
-    console.log(`SecureTrace server listening on port ${port}`);
+  productionApp.listen(config.port, () => {
+    console.log(`SecureTrace server listening on port ${config.port}`);
   });
 }
 

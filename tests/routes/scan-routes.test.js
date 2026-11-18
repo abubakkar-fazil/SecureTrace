@@ -5,6 +5,7 @@ const test = require('node:test');
 const exportedApp = require('../../src/server');
 const { ScanServiceError } = require('../../src/services/scan-service');
 const { ScannerError } = require('../../src/scanner/errors');
+const { createScanLimiter } = require('../../src/middleware/scan-limiter');
 
 const createApp = exportedApp.createApp;
 
@@ -68,6 +69,7 @@ async function startApi(t, overrides = {}) {
   const app = createApp({
     scanService: dependencies.scanService,
     repositories: dependencies.repositories,
+    scanLimiter: overrides.scanLimiter,
   });
   const server = app.listen(0, '127.0.0.1');
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -218,6 +220,113 @@ test('POST /api/scans returns 502 or 504 for upstream failures without exposing 
   const text = JSON.stringify(response.body);
   assert.equal(text.includes('secret'), false);
   assert.equal(text.includes('stack'), false);
+});
+
+test('scan rate limits return 429 before invoking the scan service', async (t) => {
+  const scanLimiter = createScanLimiter({ requestLimit: 1, windowMs: 60_000, maxConcurrentScans: 2 });
+  const { server, calls } = await startApi(t, { scanLimiter });
+  const body = jsonBody({ target: 'https://example.test', authorized: true });
+
+  const first = await request(server, {
+    method: 'POST',
+    path: '/api/scans',
+    body,
+    headers: { 'x-forwarded-for': '198.51.100.10' },
+  });
+  const rejected = await request(server, {
+    method: 'POST',
+    path: '/api/scans',
+    body,
+    headers: { 'x-forwarded-for': '203.0.113.20' },
+  });
+
+  assert.equal(first.statusCode, 201);
+  assert.equal(rejected.statusCode, 429);
+  assert.equal(rejected.body.error.code, 'SCAN_RATE_LIMITED');
+  assert.match(rejected.headers['retry-after'], /^\d+$/);
+  assert.ok(Number(rejected.headers['retry-after']) >= 1);
+  assert.ok(Number(rejected.headers['retry-after']) <= 60);
+  assert.equal(calls.runScan.length, 1, 'a rate-limited request must not reach scan record creation');
+});
+
+test('concurrency limits reject excess scans without creating records', async (t) => {
+  let resolveFirstScan;
+  let markFirstStarted;
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
+  const firstScan = new Promise((resolve) => { resolveFirstScan = resolve; });
+  const scanLimiter = createScanLimiter({ requestLimit: 10, windowMs: 60_000, maxConcurrentScans: 1 });
+  const { server, calls } = await startApi(t, {
+    scanLimiter,
+    runScan: async () => {
+      markFirstStarted();
+      return firstScan;
+    },
+  });
+  const body = jsonBody({ target: 'https://example.test', authorized: true });
+  const firstRequest = request(server, { method: 'POST', path: '/api/scans', body });
+  await firstStarted;
+
+  const rejected = await request(server, { method: 'POST', path: '/api/scans', body });
+  assert.equal(rejected.statusCode, 429);
+  assert.equal(rejected.body.error.code, 'SCAN_CAPACITY_REACHED');
+  assert.equal(calls.runScan.length, 1);
+
+  resolveFirstScan(makeScan());
+  assert.equal((await firstRequest).statusCode, 201);
+});
+
+test('concurrency slots are released when scan execution fails', async (t) => {
+  let scanAttempt = 0;
+  const scanLimiter = createScanLimiter({ requestLimit: 10, windowMs: 60_000, maxConcurrentScans: 1 });
+  const { server } = await startApi(t, {
+    scanLimiter,
+    runScan: async () => {
+      scanAttempt += 1;
+      if (scanAttempt === 1) {
+        throw new ScanServiceError('SCAN_FAILED', 'private failure', {
+          scanId: 45,
+          cause: new ScannerError('NETWORK_ERROR', 'private network failure'),
+        });
+      }
+      return makeScan();
+    },
+  });
+  const body = jsonBody({ target: 'https://example.test', authorized: true });
+
+  const failed = await request(server, { method: 'POST', path: '/api/scans', body });
+  const next = await request(server, { method: 'POST', path: '/api/scans', body });
+
+  assert.equal(failed.statusCode, 502);
+  assert.equal(next.statusCode, 201);
+  assert.equal(scanAttempt, 2);
+});
+
+test('concurrency slots are released after success and after an upstream timeout', async (t) => {
+  let scanAttempt = 0;
+  const scanLimiter = createScanLimiter({ requestLimit: 10, windowMs: 60_000, maxConcurrentScans: 1 });
+  const { server } = await startApi(t, {
+    scanLimiter,
+    runScan: async () => {
+      scanAttempt += 1;
+      if (scanAttempt === 2) {
+        throw new ScanServiceError('SCAN_FAILED', 'private timeout detail', {
+          scanId: 46,
+          cause: new ScannerError('REQUEST_TIMEOUT', 'private timeout detail'),
+        });
+      }
+      return makeScan();
+    },
+  });
+  const body = jsonBody({ target: 'https://example.test', authorized: true });
+
+  const successful = await request(server, { method: 'POST', path: '/api/scans', body });
+  const timedOut = await request(server, { method: 'POST', path: '/api/scans', body });
+  const successfulAfterTimeout = await request(server, { method: 'POST', path: '/api/scans', body });
+
+  assert.equal(successful.statusCode, 201);
+  assert.equal(timedOut.statusCode, 504);
+  assert.equal(successfulAfterTimeout.statusCode, 201);
+  assert.equal(scanAttempt, 3, 'a released concurrency slot must allow the next scan');
 });
 
 test('GET /api/scans returns history with default and boundary pagination', async (t) => {

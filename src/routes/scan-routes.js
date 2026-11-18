@@ -1,5 +1,6 @@
 const express = require('express');
 const { ScanServiceError } = require('../services/scan-service');
+const { createScanLimiter } = require('../middleware/scan-limiter');
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -100,7 +101,7 @@ function validateCreateScanBody(body) {
   }
 }
 
-function createScanRouter({ scanService, repositories } = {}) {
+function createScanRouter({ scanService, repositories, scanLimiter = createScanLimiter() } = {}) {
   if (!scanService || !repositories) {
     throw new TypeError('The scan service and repositories are required.');
   }
@@ -108,8 +109,23 @@ function createScanRouter({ scanService, repositories } = {}) {
   const router = express.Router();
 
   router.post('/', async (request, response, next) => {
+    let scanPermit;
     try {
       validateCreateScanBody(request.body);
+
+      scanPermit = scanLimiter.acquire(request.socket.remoteAddress);
+      if (!scanPermit.allowed) {
+        const isRateLimit = scanPermit.reason === 'rate_limit';
+        response.set('Retry-After', String(scanPermit.retryAfterSeconds));
+        return failure(
+          response,
+          429,
+          isRateLimit ? 'SCAN_RATE_LIMITED' : 'SCAN_CAPACITY_REACHED',
+          isRateLimit
+            ? 'The scan request limit was reached. Please wait before trying again.'
+            : 'SecureTrace is handling its maximum number of scans. Please try again shortly.',
+        );
+      }
 
       // This boolean is the caller's authorization attestation, not authentication.
       const scan = await scanService.runScan({
@@ -126,6 +142,10 @@ function createScanRouter({ scanService, repositories } = {}) {
       return success(response, { scan: serializeScan(scan, { includeFindings: true }) }, 201);
     } catch (error) {
       return next(error);
+    } finally {
+      if (scanPermit && scanPermit.allowed) {
+        scanPermit.release();
+      }
     }
   });
 
