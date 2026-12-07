@@ -15,5 +15,5 @@ node_modules/
 *.db-wal
 *.db-shm
 *.db-mj*
-reports/
-generated-reports/
+/reports/
+/generated-reports/

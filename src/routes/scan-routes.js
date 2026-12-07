@@ -1,6 +1,7 @@
 const express = require('express');
 const { ScanServiceError } = require('../services/scan-service');
 const { createScanLimiter } = require('../middleware/scan-limiter');
+const { createPdfReport } = require('../reports/pdf-report');
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -107,6 +108,27 @@ function createScanRouter({ scanService, repositories, scanLimiter = createScanL
   }
 
   const router = express.Router();
+
+  router.get('/:scanId/report.pdf', async (request, response, next) => {
+    try {
+      const scanId = validateScanId(request.params.scanId);
+      const scan = scanService.getScanResults(scanId);
+      if (!scan) {
+        throw new ApiError(404, 'SCAN_NOT_FOUND', 'The requested scan was not found.');
+      }
+      if (scan.status !== 'completed') {
+        throw new ApiError(409, 'SCAN_NOT_COMPLETED', 'A report is available only for completed scans.');
+      }
+
+      const pdf = await createPdfReport(scan);
+      response.status(200);
+      response.type('application/pdf');
+      response.set('Content-Disposition', `attachment; filename="securetrace-scan-${scanId}-report.pdf"`);
+      return response.send(pdf);
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   router.post('/', async (request, response, next) => {
     let scanPermit;

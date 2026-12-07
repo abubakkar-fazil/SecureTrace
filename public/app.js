@@ -27,6 +27,7 @@
   const SCAN_STATUSES = new Set(['pending', 'running', 'completed', 'failed']);
   const FINDING_STATUSES = new Set(['open', 'in_progress', 'fixed', 'verified']);
   const SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
+  const PAGE_IDS = ['overview', 'new-scan', 'scan-history', 'scan-details'];
   let selectedScanRequest = 0;
   let dashboardScans = [];
   let dashboardHistoryLoaded = false;
@@ -98,7 +99,12 @@
 
   function updateCurrentNavigation() {
     const navigationLinks = document.querySelectorAll('.sidebar nav a[href^="#"]');
-    const selectedHash = window.location.hash || '#overview';
+    const requestedPage = (window.location.hash || '#overview').slice(1);
+    const currentPage = PAGE_IDS.includes(requestedPage) ? requestedPage : 'overview';
+    if (window.location.hash && requestedPage !== currentPage) {
+      window.location.hash = '#overview';
+    }
+    const selectedHash = `#${currentPage}`;
 
     navigationLinks.forEach((link) => {
       if (link.hash === selectedHash) {
@@ -106,6 +112,11 @@
       } else {
         link.removeAttribute('aria-current');
       }
+    });
+
+    PAGE_IDS.forEach((pageId) => {
+      const page = getElement(pageId);
+      if (page) page.hidden = pageId !== currentPage;
     });
   }
 
@@ -220,22 +231,15 @@
   }
 
   function appendFindingField(container, label, value) {
-    const paragraph = document.createElement('p');
+    const field = document.createElement('div');
     const fieldLabel = document.createElement('strong');
-    const fieldValue = document.createElement('span');
+    const fieldValue = document.createElement('p');
+    const fieldClass = label.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+    field.className = `finding-field finding-field-${fieldClass}`;
     fieldLabel.textContent = `${label}: `;
     fieldValue.textContent = typeof value === 'string' && value.length > 0 ? value : 'Not provided';
-
-    if (label === 'Severity') {
-      const safeSeverity = SEVERITIES.has(value) ? value : 'unknown';
-      fieldValue.className = `severity-badge severity-${safeSeverity}`;
-    } else if (label === 'Status') {
-      const safeStatus = FINDING_STATUSES.has(value) ? value : 'unknown';
-      fieldValue.className = `status-badge status-${safeStatus}`;
-    }
-
-    paragraph.append(fieldLabel, fieldValue);
-    container.append(paragraph);
+    field.append(fieldLabel, fieldValue);
+    container.append(field);
   }
 
   function renderFindings(findings) {
@@ -251,17 +255,43 @@
 
     findings.forEach((finding) => {
       const item = document.createElement('li');
+      const header = document.createElement('header');
       const title = document.createElement('h4');
+      const badges = document.createElement('div');
+      const severityBadge = document.createElement('span');
+      const statusBadge = document.createElement('span');
+      const ruleBadge = document.createElement('span');
+      const safeSeverity = SEVERITIES.has(finding.severity) ? finding.severity : 'unknown';
+      const safeStatus = FINDING_STATUSES.has(finding.status) ? finding.status : 'unknown';
+
+      item.className = `finding-card finding-card-${safeSeverity}`;
       title.textContent = typeof finding.title === 'string' ? finding.title : 'Untitled finding';
-      item.append(title);
+      header.className = 'finding-card-header';
+      badges.className = 'finding-card-badges';
+      severityBadge.className = `severity-badge severity-${safeSeverity}`;
+      severityBadge.textContent = safeSeverity === 'unknown'
+        ? 'Unknown severity'
+        : `${safeSeverity[0].toUpperCase()}${safeSeverity.slice(1)}`;
+      severityBadge.setAttribute('aria-label', `Severity: ${safeSeverity}`);
+      statusBadge.className = `status-badge status-${safeStatus}`;
+      statusBadge.textContent = safeStatus === 'unknown'
+        ? 'Unknown status'
+        : safeStatus.replace('_', ' ');
+      statusBadge.setAttribute('aria-label', `Status: ${safeStatus}`);
+      ruleBadge.className = 'finding-rule-badge';
+      ruleBadge.textContent = typeof finding.rule_id === 'string' && finding.rule_id.length > 0
+        ? finding.rule_id
+        : 'Rule ID unavailable';
+      ruleBadge.setAttribute('aria-label', `Rule ID: ${ruleBadge.textContent}`);
+      badges.append(severityBadge, statusBadge, ruleBadge);
+      header.append(title, badges);
+      item.append(header);
       appendFindingField(item, 'Finding ID', finding.id === undefined ? '' : String(finding.id));
       appendFindingField(item, 'Scan ID', finding.scan_id === undefined ? '' : String(finding.scan_id));
       appendFindingField(item, 'Rule ID', finding.rule_id);
       appendFindingField(item, 'Description', finding.description);
-      appendFindingField(item, 'Severity', finding.severity);
       appendFindingField(item, 'Evidence', finding.evidence);
       appendFindingField(item, 'Recommendation', finding.recommendation);
-      appendFindingField(item, 'Status', finding.status);
       appendFindingField(item, 'Created', formatCreatedAt(finding.created_at));
       appendFindingField(item, 'Updated', formatCreatedAt(finding.updated_at));
       list.append(item);
@@ -346,7 +376,13 @@
     const requestNumber = ++selectedScanRequest;
     const detailsMessage = getElement('scan-details-empty');
     const findingsMessage = getElement('findings-empty');
+    const reportButton = getElement('download-report-button');
+    const reportMessage = getElement('report-download-state');
 
+    reportButton.hidden = true;
+    delete reportButton.dataset.scanId;
+    reportMessage.hidden = true;
+    reportMessage.textContent = '';
     getElement('scan-metadata').replaceChildren();
     getElement('scan-findings').replaceChildren();
     detailsMessage.textContent = 'Loading scan details…';
@@ -367,6 +403,10 @@
       }
 
       renderScanMetadata(scan);
+      if (scan.status === 'completed') {
+        reportButton.dataset.scanId = String(scanId);
+        reportButton.hidden = false;
+      }
       detailsMessage.textContent = '';
       detailsMessage.hidden = true;
       renderFindings(findings);
@@ -384,6 +424,48 @@
     }
   }
 
+  async function downloadScanReport(scanId) {
+    const state = getElement('report-download-state');
+    const button = getElement('download-report-button');
+    if (!Number.isSafeInteger(scanId) || scanId < 1 || button.dataset.scanId !== String(scanId)) return;
+
+    button.disabled = true;
+    state.className = '';
+    state.textContent = 'Preparing PDF report…';
+    state.hidden = false;
+
+    let objectUrl;
+    let link;
+    try {
+      const response = await fetch(`/api/scans/${scanId}/report.pdf`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/pdf' },
+      });
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.toLowerCase().includes('application/pdf')) {
+        throw new Error('Report download failed. Please try again.');
+      }
+
+      const pdf = await response.blob();
+      objectUrl = URL.createObjectURL(pdf);
+      link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `securetrace-scan-${scanId}-report.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      state.textContent = 'PDF report downloaded.';
+    } catch (error) {
+      state.className = 'state-error';
+      state.textContent = 'The PDF report could not be downloaded. Please try again.';
+    } finally {
+      if (link && link.parentElement) link.remove();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      button.disabled = false;
+    }
+  }
+
   function setScanCounters(value) {
     getElement('total-scans').textContent = value;
     getElement('completed-scans').textContent = value;
@@ -391,11 +473,48 @@
   }
 
   function setSeverityCounters(values) {
-    getElement('critical-findings').textContent = values.critical;
-    getElement('high-findings').textContent = values.high;
-    getElement('medium-findings').textContent = values.medium;
-    getElement('low-findings').textContent = values.low;
-    getElement('info-findings').textContent = values.info;
+    const elementIds = {
+      critical: 'critical-findings',
+      high: 'high-findings',
+      medium: 'medium-findings',
+      low: 'low-findings',
+      info: 'info-findings',
+    };
+    const counts = {};
+    let complete = true;
+
+    Object.entries(elementIds).forEach(([severity, elementId]) => {
+      const rawCount = values[severity];
+      const count = Number(rawCount);
+      const isCount = (typeof rawCount === 'number' || /^\d+$/.test(String(rawCount)))
+        && Number.isSafeInteger(count) && count >= 0;
+      complete = complete && isCount;
+      counts[severity] = isCount ? count : 0;
+      getElement(elementId).textContent = String(rawCount);
+    });
+
+    const totalFindings = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    Object.keys(elementIds).forEach((severity) => {
+      const percentage = complete && totalFindings > 0
+        ? Math.round((counts[severity] / totalFindings) * 100)
+        : 0;
+      getElement(`${severity}-percentage`).textContent = complete ? `${percentage}%` : '—';
+      getElement(`${severity}-severity-bar`).setAttribute('aria-valuenow', String(percentage));
+      getElement(`${severity}-severity-bar`).setAttribute(
+        'aria-valuetext',
+        complete ? `${counts[severity]} findings (${percentage}%)` : 'Severity total unavailable',
+      );
+      getElement(`${severity}-severity-fill`).style.width = `${percentage}%`;
+    });
+
+    getElement('severity-empty-state').hidden = !complete || totalFindings !== 0;
+  }
+
+  function setScanState(element, state, message) {
+    element.className = `scan-state state-${state}`;
+    element.dataset.state = state;
+    element.setAttribute('aria-busy', String(state === 'loading'));
+    element.textContent = message;
   }
 
   function createStatisticsError() {
@@ -409,9 +528,9 @@
   }
 
   function renderRecentScans(scans, errorMessage) {
-    const list = getElement('recent-scans');
+    const tableBody = getElement('recent-scans');
     const emptyMessage = getElement('recent-scans-empty');
-    list.replaceChildren();
+    tableBody.replaceChildren();
 
     if (errorMessage) {
       emptyMessage.textContent = errorMessage;
@@ -419,41 +538,44 @@
       return;
     }
 
-    const recentCompleted = scans
-      .filter((scan) => scan.status === 'completed')
+    const recentScans = [...scans]
       .sort((left, right) => {
-        const leftTime = Date.parse(left.completed_at || left.created_at) || 0;
-        const rightTime = Date.parse(right.completed_at || right.created_at) || 0;
+        const leftTime = Date.parse(left.created_at) || 0;
+        const rightTime = Date.parse(right.created_at) || 0;
         return rightTime - leftTime;
       })
       .slice(0, 5);
 
-    if (recentCompleted.length === 0) {
-      emptyMessage.textContent = 'No completed scans are available yet.';
+    if (recentScans.length === 0) {
+      emptyMessage.textContent = 'No scans have been saved yet.';
       emptyMessage.hidden = false;
       return;
     }
 
-    recentCompleted.forEach((scan) => {
-      const item = document.createElement('li');
-      const heading = document.createElement('h3');
-      const target = document.createElement('p');
-      const status = document.createElement('p');
-      const createdAt = document.createElement('p');
+    recentScans.forEach((scan) => {
+      const row = document.createElement('tr');
       const button = document.createElement('button');
 
-      heading.textContent = `Scan #${scan.id}`;
-      target.textContent = `Target: ${typeof scan.target === 'string' ? scan.target : 'Unknown'}`;
-      status.textContent = `Status: ${typeof scan.status === 'string' ? scan.status : 'Unknown'}`;
-      status.className = `recent-status ${SCAN_STATUSES.has(scan.status) ? `status-${scan.status}` : 'status-unknown'}`;
-      createdAt.textContent = `Created: ${formatCreatedAt(scan.created_at)}`;
       button.type = 'button';
       button.textContent = 'View Details';
-      button.dataset.scanId = String(scan.id);
-      button.setAttribute('aria-label', `View details for scan ${scan.id}`);
+      if (Number.isSafeInteger(scan.id) && scan.id > 0) {
+        button.dataset.scanId = String(scan.id);
+        button.setAttribute('aria-label', `View details for scan ${scan.id}`);
+      } else {
+        button.disabled = true;
+        button.textContent = 'Unavailable';
+      }
 
-      item.append(heading, target, status, createdAt, button);
-      list.append(item);
+      const actionCell = document.createElement('td');
+      actionCell.append(button);
+      row.append(
+        createCell(String(scan.id)),
+        createCell(typeof scan.target === 'string' ? scan.target : 'Unknown'),
+        createCell(formatCreatedAt(scan.created_at)),
+        createStatusCell(scan.status),
+        actionCell,
+      );
+      tableBody.append(row);
     });
 
     emptyMessage.textContent = '';
@@ -659,11 +781,19 @@
       const scanId = Number(scanIdText);
       if (!Number.isSafeInteger(scanId)) return;
 
+      if (window.location.hash !== '#scan-details') {
+        window.location.hash = '#scan-details';
+      }
+      updateCurrentNavigation();
       loadScanDetails(scanId);
     }
 
     getElement('scan-history-rows').addEventListener('click', handleDetailsButton);
     getElement('recent-scans').addEventListener('click', handleDetailsButton);
+    getElement('download-report-button').addEventListener('click', (event) => {
+      const scanId = Number(event.currentTarget.dataset.scanId);
+      downloadScanReport(scanId);
+    });
   }
 
   function setHistoryError(message) {
@@ -692,7 +822,7 @@
 
       isSubmitting = true;
       submitButton.disabled = true;
-      scanState.textContent = 'Scan is running. This may take a short time…';
+      setScanState(scanState, 'loading', 'Scan is running. This may take a short time…');
 
       try {
         const result = await window.secureTraceApi.request('/api/scans', {
@@ -710,15 +840,15 @@
         }
 
         const scanLabel = Number.isSafeInteger(scan.id) ? ` Scan #${scan.id} was saved.` : ' The scan was saved.';
-        scanState.textContent = `Scan completed successfully.${scanLabel}`;
+        setScanState(scanState, 'success', `Scan completed successfully.${scanLabel}`);
         updateDashboardForCreatedScan(scan);
       } catch (error) {
         const safeMessage = getSafeErrorMessage(error, 'SecureTrace could not complete the scan. Please try again.');
         if (Number.isSafeInteger(error && error.scanId) && error.scanId > 0) {
-          scanState.textContent = `Scan #${error.scanId} failed and was saved. ${safeMessage}`;
+          setScanState(scanState, 'error', `Scan #${error.scanId} failed and was saved. ${safeMessage}`);
           await loadDashboardStatistics();
         } else {
-          scanState.textContent = safeMessage;
+          setScanState(scanState, 'error', safeMessage);
         }
       } finally {
         isSubmitting = false;

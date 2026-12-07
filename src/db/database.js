@@ -3,9 +3,11 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 
 const schemaPath = path.join(__dirname, 'schema.sql');
+const authMigrationPath = path.join(__dirname, 'migrations', '002_auth_foundation.sql');
 const defaultDatabasePath = path.join(__dirname, '..', '..', 'data', 'securetrace.db');
 const DATABASE_DIRECTORY_MODE = 0o700;
 const DATABASE_FILE_MODE = 0o600;
+const LATEST_SCHEMA_VERSION = 2;
 
 function secureDatabasePath(databasePath) {
   if (process.platform === 'win32') {
@@ -68,10 +70,49 @@ function createDatabase(databasePath = defaultDatabasePath) {
   fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
 
   const db = openConnection(resolvedPath);
-  const schema = fs.readFileSync(schemaPath, 'utf8');
-  db.exec(schema);
+  try {
+    runMigrations(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
 
-  return db;
+function runMigrations(db) {
+  const currentVersion = db.pragma('user_version', { simple: true });
+  if (!Number.isInteger(currentVersion) || currentVersion < 0) {
+    throw new Error('The SQLite database has an invalid schema version.');
+  }
+  if (currentVersion > LATEST_SCHEMA_VERSION) {
+    throw new Error(`Database schema version ${currentVersion} is newer than supported version ${LATEST_SCHEMA_VERSION}.`);
+  }
+
+  const migrations = [
+    { version: 1, path: schemaPath },
+    { version: 2, path: authMigrationPath },
+  ];
+
+  for (const migration of migrations) {
+    const sql = fs.readFileSync(migration.path, 'utf8');
+    const applyMigration = db.transaction(() => {
+      // Recheck while holding the write lock so concurrent application starts
+      // cannot apply the same migration twice.
+      const lockedVersion = db.pragma('user_version', { simple: true });
+      if (lockedVersion > LATEST_SCHEMA_VERSION) {
+        throw new Error(`Database schema version ${lockedVersion} is newer than supported version ${LATEST_SCHEMA_VERSION}.`);
+      }
+      if (lockedVersion >= migration.version) return;
+      if (lockedVersion !== migration.version - 1) {
+        throw new Error(`Cannot apply database migration ${migration.version} after version ${lockedVersion}.`);
+      }
+
+      db.exec(sql);
+      db.pragma(`user_version = ${migration.version}`);
+    });
+
+    applyMigration.immediate();
+  }
 }
 
 module.exports = {
@@ -80,4 +121,6 @@ module.exports = {
   openConnection,
   DATABASE_DIRECTORY_MODE,
   DATABASE_FILE_MODE,
+  LATEST_SCHEMA_VERSION,
+  runMigrations,
 };

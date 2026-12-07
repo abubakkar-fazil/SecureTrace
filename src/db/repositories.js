@@ -1,4 +1,67 @@
+function normalizeEmail(email) {
+  if (typeof email !== 'string' || email.trim().length === 0) {
+    throw new TypeError('Email must be a non-empty string.');
+  }
+  return email.trim().toLowerCase();
+}
+
+function normalizeUtcTimestamp(value, fieldName) {
+  if (!(value instanceof Date) && typeof value !== 'string') {
+    throw new TypeError(`${fieldName} must be a valid date.`);
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new TypeError(`${fieldName} must be a valid date.`);
+  }
+  return date.toISOString();
+}
+
+function serializeSafeSessionData(sessionData) {
+  if (!sessionData || typeof sessionData !== 'object' || Array.isArray(sessionData)) {
+    throw new TypeError('Session data must be a JSON object.');
+  }
+
+  let serialized;
+  try {
+    serialized = JSON.stringify(sessionData);
+  } catch (error) {
+    throw new TypeError('Session data must be JSON serializable.');
+  }
+
+  const serializedData = JSON.parse(serialized);
+
+  function containsPasswordField(value) {
+    if (!value || typeof value !== 'object') return false;
+
+    return Object.entries(value).some(([key, child]) => {
+      const normalizedKey = key.toLowerCase().replace(/[^a-z]/g, '');
+      const isPasswordField = normalizedKey.includes('password')
+        || normalizedKey === 'passwd'
+        || normalizedKey === 'passhash';
+      return isPasswordField || containsPasswordField(child);
+    });
+  }
+
+  if (containsPasswordField(serializedData)) {
+    throw new TypeError('Session data cannot contain passwords or password hashes.');
+  }
+
+  return serialized;
+}
+
 function createRepositories(db) {
+  const insertUser = db.prepare(`
+    INSERT INTO users (email, password_hash)
+    VALUES (@email, @passwordHash)
+  `);
+  const getUserById = db.prepare('SELECT * FROM users WHERE id = ?');
+  const getUserByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
+  const insertSession = db.prepare(`
+    INSERT INTO sessions (session_id, session_data, expires_at)
+    VALUES (@sessionId, @sessionData, @expiresAt)
+  `);
+  const getSessionById = db.prepare('SELECT * FROM sessions WHERE session_id = ?');
+  const deleteExpiredSessionRows = db.prepare('DELETE FROM sessions WHERE expires_at <= @now');
   const insertScan = db.prepare(`
     INSERT INTO scans (target, scan_type, status)
     VALUES (@target, @scanType, @status)
@@ -103,6 +166,48 @@ function createRepositories(db) {
     return getScan.get(result.lastInsertRowid);
   }
 
+  function createUser({ email, passwordHash }) {
+    if (typeof passwordHash !== 'string' || passwordHash.trim().length === 0) {
+      throw new TypeError('A non-empty password hash is required.');
+    }
+
+    const result = insertUser.run({
+      email: normalizeEmail(email),
+      passwordHash,
+    });
+    return getUserById.get(result.lastInsertRowid);
+  }
+
+  function retrieveUserById(id) {
+    return getUserById.get(id);
+  }
+
+  function retrieveUserByEmail(email) {
+    return getUserByEmail.get(normalizeEmail(email));
+  }
+
+  function storeSession({ sessionId, sessionData, expiresAt }) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0 || sessionId.trim().length > 256) {
+      throw new TypeError('Session ID must contain between 1 and 256 characters.');
+    }
+
+    const normalizedSessionId = sessionId.trim();
+    insertSession.run({
+      sessionId: normalizedSessionId,
+      sessionData: serializeSafeSessionData(sessionData),
+      expiresAt: normalizeUtcTimestamp(expiresAt, 'Session expiry'),
+    });
+    return getSessionById.get(normalizedSessionId);
+  }
+
+  function retrieveSessionById(sessionId) {
+    return getSessionById.get(sessionId);
+  }
+
+  function deleteExpiredSessions(now = new Date()) {
+    return deleteExpiredSessionRows.run({ now: normalizeUtcTimestamp(now, 'Current time') }).changes;
+  }
+
   function retrieveScanById(id) {
     return getScan.get(id);
   }
@@ -164,6 +269,12 @@ function createRepositories(db) {
   }
 
   return {
+    createUser,
+    retrieveUserById,
+    retrieveUserByEmail,
+    storeSession,
+    retrieveSessionById,
+    deleteExpiredSessions,
     createScan,
     retrieveScanById,
     retrieveScans,

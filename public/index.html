@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="SecureTrace security audit dashboard for authorized website scans and findings.">
-    <meta name="theme-color" content="#0B1120">
+    <meta name="theme-color" content="#F5F7FA">
     <title>SecureTrace | Security Audit Dashboard</title>
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" defer></script>
@@ -18,15 +18,26 @@
       <p class="header-description">Web application security audit dashboard</p>
     </header>
 
-    <div class="app-layout">
+    <div id="app-layout" class="app-layout">
       <aside class="sidebar" aria-label="Dashboard sidebar">
-        <nav aria-label="Main navigation">
-          <h2 class="sidebar-heading">Workspace</h2>
+        <nav id="main-navigation" aria-label="Main navigation">
           <ul>
-            <li><a href="#overview" aria-current="page">Dashboard</a></li>
-            <li><a href="#new-scan">New Scan</a></li>
-            <li><a href="#scan-history">Scan History</a></li>
-            <li><a href="#scan-details">Scan Details</a></li>
+            <li><a href="#overview" aria-current="page" aria-label="Dashboard" title="Dashboard">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"></rect></svg>
+              <span class="nav-label">Dashboard</span>
+            </a></li>
+            <li><a href="#new-scan" aria-label="New Scan" title="New Scan">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v8M8 12h8"></path></svg>
+              <span class="nav-label">New Scan</span>
+            </a></li>
+            <li><a href="#scan-history" aria-label="Scan History" title="Scan History">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.8 8.2A8.5 8.5 0 1 1 3.5 13M3.8 4.5v3.8h3.8"></path><path d="M12 7.5V12l3 1.8"></path></svg>
+              <span class="nav-label">Scan History</span>
+            </a></li>
+            <li><a href="#scan-details" aria-label="Scan Details" title="Scan Details">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h8l4 4v13H6z"></path><path d="M14 3.8v4h4M9 12h6M9 16h6"></path></svg>
+              <span class="nav-label">Scan Details</span>
+            </a></li>
           </ul>
         </nav>
       </aside>
@@ -42,8 +53,10 @@
             <a class="primary-action" href="#new-scan">Start a scan</a>
           </header>
 
-          <section aria-labelledby="scan-summary-heading">
-            <h2 id="scan-summary-heading">Scan Summary</h2>
+          <section class="dashboard-metrics" aria-labelledby="scan-summary-heading">
+            <div class="panel-heading">
+              <h2 id="scan-summary-heading">Scan Summary</h2>
+            </div>
             <p id="dashboard-stats-state" role="status" aria-live="polite">Dashboard statistics are loading.</p>
             <dl class="summary-list">
               <div>
@@ -61,25 +74,66 @@
             </dl>
           </section>
 
-          <section aria-labelledby="severity-heading">
-            <h2 id="severity-heading">Findings by Severity</h2>
+          <section class="severity-panel" aria-labelledby="severity-heading">
+            <div class="panel-heading">
+              <div>
+                <h2 id="severity-heading">Findings by Severity</h2>
+                <p>Distribution of findings across saved scans</p>
+              </div>
+            </div>
+            <p id="severity-empty-state" class="severity-empty-state" role="status" hidden>No findings have been recorded yet.</p>
             <dl class="severity-list">
-              <div><dt>Critical</dt><dd id="critical-findings">—</dd></div>
-              <div><dt>High</dt><dd id="high-findings">—</dd></div>
-              <div><dt>Medium</dt><dd id="medium-findings">—</dd></div>
-              <div><dt>Low</dt><dd id="low-findings">—</dd></div>
-              <div><dt>Informational</dt><dd id="info-findings">—</dd></div>
+              <div class="severity-item severity-critical">
+                <div class="severity-item-heading"><dt><span class="severity-key" aria-hidden="true"></span>Critical</dt><dd id="critical-findings">—</dd><span id="critical-percentage" class="severity-percentage">—</span></div>
+                <dd class="severity-bar-cell"><div id="critical-severity-bar" class="severity-track" role="progressbar" aria-label="Critical finding share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="critical-severity-fill" class="severity-fill"></span></div></dd>
+              </div>
+              <div class="severity-item severity-high">
+                <div class="severity-item-heading"><dt><span class="severity-key" aria-hidden="true"></span>High</dt><dd id="high-findings">—</dd><span id="high-percentage" class="severity-percentage">—</span></div>
+                <dd class="severity-bar-cell"><div id="high-severity-bar" class="severity-track" role="progressbar" aria-label="High finding share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="high-severity-fill" class="severity-fill"></span></div></dd>
+              </div>
+              <div class="severity-item severity-medium">
+                <div class="severity-item-heading"><dt><span class="severity-key" aria-hidden="true"></span>Medium</dt><dd id="medium-findings">—</dd><span id="medium-percentage" class="severity-percentage">—</span></div>
+                <dd class="severity-bar-cell"><div id="medium-severity-bar" class="severity-track" role="progressbar" aria-label="Medium finding share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="medium-severity-fill" class="severity-fill"></span></div></dd>
+              </div>
+              <div class="severity-item severity-low">
+                <div class="severity-item-heading"><dt><span class="severity-key" aria-hidden="true"></span>Low</dt><dd id="low-findings">—</dd><span id="low-percentage" class="severity-percentage">—</span></div>
+                <dd class="severity-bar-cell"><div id="low-severity-bar" class="severity-track" role="progressbar" aria-label="Low finding share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="low-severity-fill" class="severity-fill"></span></div></dd>
+              </div>
+              <div class="severity-item severity-info">
+                <div class="severity-item-heading"><dt><span class="severity-key" aria-hidden="true"></span>Informational</dt><dd id="info-findings">—</dd><span id="info-percentage" class="severity-percentage">—</span></div>
+                <dd class="severity-bar-cell"><div id="info-severity-bar" class="severity-track" role="progressbar" aria-label="Informational finding share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="info-severity-fill" class="severity-fill"></span></div></dd>
+              </div>
             </dl>
           </section>
 
-          <section aria-labelledby="recent-activity-heading">
-            <h2 id="recent-activity-heading">Recent Scan Activity</h2>
-            <p id="recent-scans-empty">Scan activity will appear here when available.</p>
-            <ul id="recent-scans" aria-label="Recent scans"></ul>
+          <section class="recent-scans-panel" aria-labelledby="recent-activity-heading">
+            <div class="panel-heading">
+              <div>
+                <h2 id="recent-activity-heading">Recent Scans</h2>
+                <p>Latest saved scans across all statuses</p>
+              </div>
+              <a class="text-action" href="#scan-history">View history</a>
+            </div>
+            <p id="recent-scans-empty" role="status" aria-live="polite" hidden>Scan activity will appear here when available.</p>
+            <div class="table-container recent-scans-container" role="region" aria-label="Recent scans table" tabindex="0">
+              <table class="recent-scans-table">
+                <caption class="visually-hidden">Five most recently created scans</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Scan ID</th>
+                    <th scope="col">Target</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">Status</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody id="recent-scans"></tbody>
+              </table>
+            </div>
           </section>
         </section>
 
-        <section id="new-scan" aria-labelledby="new-scan-heading">
+        <section id="new-scan" aria-labelledby="new-scan-heading" hidden>
           <header>
             <p class="eyebrow">Authorized assessment</p>
             <h2 id="new-scan-heading">New Scan</h2>
@@ -97,11 +151,11 @@
               <label for="authorization-confirmation">I confirm that I am authorized to scan this website.</label>
             </div>
             <button id="start-scan-button" type="submit">Start Scan</button>
-            <p id="scan-state" role="status" aria-live="polite">Scan submission will be available in a later dashboard update.</p>
+            <p id="scan-state" class="scan-state state-idle" data-state="idle" role="status" aria-live="polite" aria-busy="false">Ready. Submit only a website you are authorized to scan.</p>
           </form>
         </section>
 
-        <section id="scan-history" aria-labelledby="scan-history-heading">
+        <section id="scan-history" aria-labelledby="scan-history-heading" hidden>
           <header>
             <p class="eyebrow">Activity</p>
             <h2 id="scan-history-heading">Scan History</h2>
@@ -134,11 +188,13 @@
           </nav>
         </section>
 
-        <section id="scan-details" aria-labelledby="scan-details-heading">
+        <section id="scan-details" aria-labelledby="scan-details-heading" hidden>
           <header>
             <p class="eyebrow">Persisted results</p>
             <h2 id="scan-details-heading">Scan Details</h2>
+            <button id="download-report-button" class="primary-action" type="button" hidden>Download PDF Report</button>
           </header>
+          <p id="report-download-state" role="status" aria-live="polite" hidden></p>
           <p id="scan-details-empty" role="status" aria-live="polite">Select a scan from history to review its details.</p>
           <dl id="scan-metadata" aria-label="Selected scan information"></dl>
 

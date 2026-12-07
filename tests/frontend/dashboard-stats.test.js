@@ -14,6 +14,8 @@ class MockElement {
     this.listeners = {};
     this.dataset = {};
     this.attributes = {};
+    this.style = {};
+    this.className = '';
     this.disabled = false;
     this.hidden = false;
     this.textContent = '';
@@ -24,6 +26,7 @@ class MockElement {
 
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
 
   append(...elements) {
@@ -66,13 +69,22 @@ function createDashboard(fetchImplementation) {
     'scan-form', 'start-scan-button', 'target-url', 'authorization-confirmation',
     'scan-state', 'scan-history-rows', 'previous-page', 'next-page', 'page-status',
     'scan-details-empty', 'scan-metadata', 'findings-empty', 'scan-findings',
+    'download-report-button', 'report-download-state',
     'dashboard-stats-state', 'total-scans', 'completed-scans', 'failed-scans',
     'critical-findings', 'high-findings', 'medium-findings', 'low-findings', 'info-findings',
     'recent-scans', 'recent-scans-empty',
+    'severity-empty-state',
+    ...['critical', 'high', 'medium', 'low', 'info'].flatMap((severity) => [
+      `${severity}-percentage`, `${severity}-severity-bar`, `${severity}-severity-fill`,
+    ]),
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new MockElement('div', id)]));
+  elements['download-report-button'].hidden = true;
+  elements['report-download-state'].hidden = true;
+  elements['severity-empty-state'].hidden = true;
   elements['scan-form'].tagName = 'form';
   elements['scan-history-rows'].tagName = 'tbody';
+  elements['recent-scans'].tagName = 'tbody';
 
   const context = {
     document: {
@@ -80,7 +92,7 @@ function createDashboard(fetchImplementation) {
       createElement(tagName) { return new MockElement(tagName); },
       querySelectorAll() { return []; },
     },
-    window: { location: { hash: '' }, addEventListener() {} },
+    window: { location: { hash: '' }, innerWidth: 1440, addEventListener() {} },
     fetch: fetchImplementation,
     Intl,
     Date,
@@ -176,15 +188,22 @@ test('calculates global counts across history pages with at most four findings r
   Object.entries(expectedSeverity).forEach(([severity, count]) => {
     const elementId = severity === 'info' ? 'info-findings' : `${severity}-findings`;
     assert.equal(dashboard.elements[elementId].textContent, String(count));
+    const percentage = Math.round((count / scans.length) * 100);
+    assert.equal(dashboard.elements[`${severity}-percentage`].textContent, `${percentage}%`);
+    assert.equal(dashboard.elements[`${severity}-severity-fill`].style.width, `${percentage}%`);
+    assert.equal(dashboard.elements[`${severity}-severity-bar`].attributes['aria-valuenow'], String(percentage));
   });
+  assert.equal(dashboard.elements['severity-empty-state'].hidden, true);
   assert.ok(maximumActiveFindingsRequests <= 4);
   assert.ok(maximumActiveFindingsRequests > 1);
   assert.equal(dashboard.elements['recent-scans'].children.length, 5);
-  assert.match(flattenText(dashboard.elements['recent-scans']), /Target: https:\/\/target-/);
-  assert.match(flattenText(dashboard.elements['recent-scans']), /Status: completed/);
-  assert.match(flattenText(dashboard.elements['recent-scans']), /Created:/);
-  assert.equal(dashboard.elements['recent-scans'].children[0].children[0].textContent, 'Scan #101');
-  assert.equal(dashboard.elements['recent-scans'].children[0].children[4].textContent, 'View Details');
+  assert.match(flattenText(dashboard.elements['recent-scans']), /https:\/\/target-/);
+  assert.equal(dashboard.elements['recent-scans'].children[0].children[0].textContent, '101');
+  assert.equal(dashboard.elements['recent-scans'].children[0].children[1].textContent, 'https://target-101.example');
+  assert.equal(dashboard.elements['recent-scans'].children[0].children[4].children[0].textContent, 'View Details');
+  const recentStatuses = new Set(dashboard.elements['recent-scans'].children.map((row) => row.children[3].children[0].textContent));
+  assert.ok(recentStatuses.has('running'), 'recent activity includes running scans');
+  assert.ok(recentStatuses.has('failed'), 'recent activity includes failed scans');
 });
 
 test('shows zero counts and an empty activity message when history is empty', async () => {
@@ -202,8 +221,13 @@ test('shows zero counts and an empty activity message when history is empty', as
   for (const id of ['total-scans', 'completed-scans', 'failed-scans', 'critical-findings', 'high-findings', 'medium-findings', 'low-findings', 'info-findings']) {
     assert.equal(dashboard.elements[id].textContent, '0');
   }
-  assert.equal(dashboard.elements['recent-scans-empty'].textContent, 'No completed scans are available yet.');
+  assert.equal(dashboard.elements['recent-scans-empty'].textContent, 'No scans have been saved yet.');
   assert.equal(dashboard.elements['recent-scans'].children.length, 0);
+  assert.equal(dashboard.elements['severity-empty-state'].hidden, false);
+  for (const severity of ['critical', 'high', 'medium', 'low', 'info']) {
+    assert.equal(dashboard.elements[`${severity}-percentage`].textContent, '0%');
+    assert.equal(dashboard.elements[`${severity}-severity-fill`].style.width, '0%');
+  }
   assert.equal(findingsRequests, 0);
 });
 
@@ -227,6 +251,8 @@ test('does not present partial severity totals when one scan findings request fa
   for (const id of ['critical-findings', 'high-findings', 'medium-findings', 'low-findings', 'info-findings']) {
     assert.equal(dashboard.elements[id].textContent, '—');
   }
+  assert.equal(dashboard.elements['critical-percentage'].textContent, '—');
+  assert.equal(dashboard.elements['severity-empty-state'].hidden, true);
   assert.equal(flattenText(dashboard.elements['dashboard-stats-state']).includes('private SQL detail'), false);
   assert.equal(dashboard.elements['recent-scans'].children.length, 3);
 });

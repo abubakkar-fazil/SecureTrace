@@ -16,7 +16,7 @@ test('scan history scroller is keyboard-focusable and has an accessible label', 
 });
 
 test('scan history scroller has a visible keyboard focus indicator', () => {
-  assert.match(css, /\.table-container:focus-visible\s*\{[^}]*outline:\s*3px solid var\(--cyan-light\)/s);
+  assert.match(css, /\.table-container:focus-visible\s*\{[^}]*outline:\s*3px solid #1D4ED8/s);
   assert.match(css, /\.table-container:focus-visible\s*\{[^}]*outline-offset:\s*3px/s);
 });
 
@@ -28,13 +28,23 @@ test('forms have explicit labels, and changing UI messages are exposed as live s
     assert.ok(element, `expected element #${id}`);
     assert.match(element, /aria-live="polite"/);
   }
-  assert.match(html, /<nav aria-label="Main navigation">/);
+  assert.match(html, /<nav id="main-navigation" aria-label="Main navigation">/);
+  assert.equal((html.match(/<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">/g) || []).length, 4);
+  assert.doesNotMatch(html, /id="sidebar-toggle"/);
+  for (const [fragment, label] of [['overview', 'Dashboard'], ['new-scan', 'New Scan'], ['scan-history', 'Scan History'], ['scan-details', 'Scan Details']]) {
+    assert.match(html, new RegExp(`<a href="#${fragment}"[^>]*>[\\s\\S]*?<span class="nav-label">${label}<\\/span>`));
+  }
+  for (const severity of ['critical', 'high', 'medium', 'low', 'info']) {
+    assert.match(html, new RegExp(`id="${severity}-severity-bar"[^>]*role="progressbar"[^>]*aria-label="[^"]+"`));
+  }
   assert.match(html, /<button id="previous-page" type="button"/);
   assert.match(html, /<button id="next-page" type="button"/);
 });
 
 test('stylesheet includes reduced-motion support and readable text colors on dashboard panels', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(css, /color-scheme:\s*light/);
+  assert.doesNotMatch(css, /(?:linear|radial)-gradient\s*\(/);
 
   function relativeLuminance(hexColor) {
     const channels = hexColor.match(/[a-f\d]{2}/gi).map((channel) => parseInt(channel, 16) / 255);
@@ -52,15 +62,26 @@ test('stylesheet includes reduced-motion support and readable text colors on das
   }
 
   const requiredTextPairs = [
-    ['#f4f7fb', '#0b1120'], // Main text on page.
-    ['#f4f7fb', '#172033'], // Main text on cards.
-    ['#a5afc0', '#172033'], // Muted text on cards.
-    ['#c1cad7', '#172033'], // Secondary text on cards.
-    ['#7f8ca0', '#0b1120'], // URL placeholder on input.
-    ['#06b6d4', '#06202a'], // Primary button and text.
+    ['#172033', '#F5F7FA'], // Main text on page.
+    ['#172033', '#FFFFFF'], // Main text on cards.
+    ['#64748B', '#FFFFFF'], // Secondary text on cards.
+    ['#475569', '#FFFFFF'], // Strong secondary text on cards.
+    ['#64748B', '#FFFFFF'], // URL placeholder on input.
+    ['#FFFFFF', '#2563EB'], // Primary button text.
+    ['#991B1B', '#FEF2F2'], // Critical badge text.
+    ['#9A3412', '#FFF7ED'], // High badge text.
+    ['#854D0E', '#FEFCE8'], // Medium badge text.
+    ['#166534', '#F0FDF4'], // Low badge text.
   ];
   requiredTextPairs.forEach(([foreground, background]) => {
     assert.ok(contrastRatio(foreground, background) >= 4.5,
       `${foreground} on ${background} should meet 4.5:1 contrast`);
   });
+
+  assert.match(css, /--canvas:\s*#F5F7FA/);
+  assert.match(css, /--blue:\s*#2563EB/);
+  assert.match(css, /--critical:\s*#DC2626/);
+  assert.match(css, /--high:\s*#EA580C/);
+  assert.match(css, /--medium:\s*#CA8A04/);
+  assert.match(css, /--low:\s*#16A34A/);
 });

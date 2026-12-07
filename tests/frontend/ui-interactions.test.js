@@ -17,6 +17,8 @@ class MockElement {
     this.listeners = {};
     this.attributes = {};
     this.dataset = {};
+    this.style = {};
+    this.className = '';
     this.textContent = '';
     this.value = '';
     this.checked = false;
@@ -26,6 +28,7 @@ class MockElement {
 
   addEventListener(name, callback) { this.listeners[name] = callback; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
   append(...elements) { this.children.push(...elements); }
   replaceChildren(...elements) { this.children = []; this.append(...elements); }
@@ -50,13 +53,22 @@ function deferred() {
 
 function createDashboard(fetchImplementation) {
   const ids = [
+    'overview', 'new-scan', 'scan-history', 'scan-details',
     'scan-form', 'start-scan-button', 'target-url', 'authorization-confirmation', 'scan-state',
     'scan-history-rows', 'previous-page', 'next-page', 'page-status', 'scan-details-empty',
-    'scan-metadata', 'findings-empty', 'scan-findings', 'dashboard-stats-state', 'total-scans',
+    'scan-metadata', 'findings-empty', 'scan-findings', 'download-report-button', 'report-download-state',
+    'dashboard-stats-state', 'total-scans',
     'completed-scans', 'failed-scans', 'critical-findings', 'high-findings', 'medium-findings',
     'low-findings', 'info-findings', 'recent-scans', 'recent-scans-empty',
+    'severity-empty-state',
+    ...['critical', 'high', 'medium', 'low', 'info'].flatMap((severity) => [
+      `${severity}-percentage`, `${severity}-severity-bar`, `${severity}-severity-fill`,
+    ]),
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new MockElement('div', id)]));
+  elements['download-report-button'].hidden = true;
+  elements['report-download-state'].hidden = true;
+  elements['severity-empty-state'].hidden = true;
   elements['scan-form'].tagName = 'form';
   elements['scan-form'].valid = true;
   elements['scan-history-rows'].tagName = 'tbody';
@@ -75,6 +87,7 @@ function createDashboard(fetchImplementation) {
     },
     window: {
       location: { hash: '' },
+      innerWidth: 1440,
       addEventListener(name, callback) { windowListeners[name] = callback; },
     },
     fetch: fetchImplementation,
@@ -139,6 +152,8 @@ test('valid submission disables duplicates, shows progress, then restores the bu
   const firstSubmission = submit({ preventDefault() {} });
   await waitFor(() => dashboard.elements['start-scan-button'].disabled, 'disabled submit button');
   assert.match(dashboard.elements['scan-state'].textContent, /Scan is running/);
+  assert.equal(dashboard.elements['scan-state'].dataset.state, 'loading');
+  assert.equal(dashboard.elements['scan-state'].attributes['aria-busy'], 'true');
 
   await submit({ preventDefault() {} });
   assert.equal(postCount, 1, 'a second submission must not start while the first is pending');
@@ -162,6 +177,8 @@ test('valid submission disables duplicates, shows progress, then restores the bu
   assert.match(dashboard.elements['scan-state'].textContent, /completed successfully/);
   assert.equal(dashboard.elements['start-scan-button'].disabled, false);
   assert.equal(dashboard.elements['total-scans'].textContent, '1');
+  assert.equal(dashboard.elements['scan-state'].dataset.state, 'success');
+  assert.equal(dashboard.elements['scan-state'].attributes['aria-busy'], 'false');
 });
 
 test('failed submission shows a safe message and restores the submit button', async () => {
@@ -183,6 +200,8 @@ test('failed submission shows a safe message and restores the submit button', as
   assert.match(dashboard.elements['scan-state'].textContent, /could not complete the scan/i);
   assert.equal(dashboard.elements['scan-state'].textContent.includes('/srv/securetrace'), false);
   assert.equal(dashboard.elements['start-scan-button'].disabled, false);
+  assert.equal(dashboard.elements['scan-state'].dataset.state, 'error');
+  assert.equal(dashboard.elements['scan-state'].attributes['aria-busy'], 'false');
 });
 
 test('scan history pagination shows the next and previous pages with correct button states', async () => {
@@ -232,21 +251,118 @@ test('scan history pagination shows the next and previous pages with correct but
 
 test('navigation updates its current-page marker and responsive layout rules cover requested widths', () => {
   const dashboard = createDashboard(async () => jsonResponse({ success: true, data: { scans: [] } }));
+  assert.equal(dashboard.elements.overview.hidden, false);
+  assert.equal(dashboard.elements['new-scan'].hidden, true, 'navigation initializes from the default overview route');
   dashboard.window.location.hash = '#scan-history';
   dashboard.windowListeners.hashchange();
 
   assert.equal(dashboard.links.find((link) => link.hash === '#scan-history').attributes['aria-current'], 'page');
   assert.equal(dashboard.links.find((link) => link.hash === '#overview').attributes['aria-current'], undefined);
+  assert.equal(dashboard.elements['scan-history'].hidden, false);
+  assert.equal(dashboard.elements.overview.hidden, true, 'only the selected page is visible');
+  assert.equal(dashboard.elements['scan-details'].hidden, true);
   const breakpoints = Array.from(css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g), (match) => Number(match[1]));
-  assert.deepEqual(breakpoints.sort((left, right) => right - left), [1450, 1050, 850, 420]);
+  assert.deepEqual(breakpoints.sort((left, right) => right - left), [1150, 850, 520]);
   assert.deepEqual(breakpoints.filter((width) => width >= 1920), [], '1920px retains the desktop base layout');
-  assert.deepEqual(breakpoints.filter((width) => width >= 768), [1450, 1050, 850], '768px uses the single-column tablet layout');
-  assert.deepEqual(breakpoints.filter((width) => width >= 390), [1450, 1050, 850, 420], '390px uses the mobile layout');
-  assert.match(css, /@media\s*\(max-width:\s*1450px\)[\s\S]*?\.severity-list\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css, /@media\s*\(max-width:\s*1050px\)[\s\S]*?#overview\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.deepEqual(breakpoints.filter((width) => width >= 768), [1150, 850], '768px uses the single-column tablet layout');
+  assert.deepEqual(breakpoints.filter((width) => width >= 390), [1150, 850, 520], '390px uses the mobile layout');
+  assert.match(css, /\.severity-list\s*\{[^}]*display:\s*grid;[^}]*gap:\s*0/);
+  assert.match(css, /\.severity-critical\s*\{[^}]*--severity-color:\s*var\(--critical\)/);
+  assert.match(css, /\.severity-track\s*\{[^}]*height:\s*6px/);
+  assert.match(css, /@media\s*\(max-width:\s*1150px\)[\s\S]*?#overview\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(css, /@media\s*\(max-width:\s*850px\)[\s\S]*?\.sidebar nav ul\s*\{[^}]*grid-template-columns:\s*repeat\(4,/);
-  assert.match(css, /@media\s*\(max-width:\s*420px\)[\s\S]*?\.sidebar nav ul\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  assert.match(css, /@media\s*\(max-width:\s*520px\)[\s\S]*?\.sidebar nav ul\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  assert.match(css, /#scan-state\.state-loading::before[\s\S]*?animation:\s*scan-spinner/);
+  assert.match(css, /\.sidebar nav a \.nav-label\s*\{/);
+  assert.doesNotMatch(css, /sidebar-collapsed/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(css, /\.table-container\s*\{[^}]*overflow-x:\s*auto/s);
   assert.match(css, /\.table-container:focus-visible\s*\{[^}]*outline:/s);
   assert.doesNotMatch(css, /\.sidebar nav ul\s*\{[^}]*overflow-x:\s*auto/s);
+  assert.match(html, /id="scan-state"[^>]*>Ready\./);
+  assert.doesNotMatch(html, /Scan submission will be available in a later dashboard update/);
+  assert.equal((html.match(/<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">/g) || []).length, 4);
+  for (const label of ['Dashboard', 'New Scan', 'Scan History', 'Scan Details']) {
+    assert.match(html, new RegExp(`<span class="nav-label">${label}</span>`));
+  }
+  assert.match(html, /<tbody id="recent-scans"><\/tbody>/);
+  assert.match(html, /<th scope="col">Scan ID<\/th>[\s\S]*?<th scope="col">Target<\/th>[\s\S]*?<th scope="col">Created<\/th>[\s\S]*?<th scope="col">Status<\/th>/);
+});
+
+test('opening a scan detail selects the details route and synchronizes its visible page and navigation', async () => {
+  const dashboard = createDashboard(async (url) => {
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [], pagination: { limit: 100, offset: 0 } } });
+    }
+    if (url === '/api/scans/23') {
+      return jsonResponse({ success: true, data: { scan: {
+        id: 23, target: 'https://safe.example', status: 'completed',
+        created_at: '2026-12-01T12:00:00.000Z', completed_at: '2026-12-01T12:00:02.000Z',
+      } } });
+    }
+    if (url === '/api/scans/23/findings') {
+      return jsonResponse({ success: true, data: { scan_id: 23, findings: [] } });
+    }
+    throw new Error(`Unexpected API request: ${url}`);
+  });
+  await waitFor(() => dashboard.elements['dashboard-stats-state'].textContent === 'No scans have been saved yet.', 'initial dashboard');
+
+  const rows = dashboard.elements['scan-history-rows'];
+  const button = new MockElement('button');
+  button.dataset.scanId = '23';
+  rows.append(button);
+  await rows.listeners.click({
+    currentTarget: rows,
+    target: { closest: () => button },
+  });
+  await waitFor(() => dashboard.elements['scan-metadata'].children.length > 0, 'selected scan metadata');
+
+  assert.equal(dashboard.window.location.hash, '#scan-details');
+  assert.equal(dashboard.elements['scan-details'].hidden, false);
+  assert.equal(dashboard.elements.overview.hidden, true);
+  assert.equal(dashboard.links.find((link) => link.hash === '#scan-details').attributes['aria-current'], 'page');
+  assert.equal(dashboard.links.find((link) => link.hash === '#overview').attributes['aria-current'], undefined);
+  assert.equal(dashboard.elements['scan-metadata'].children[0].textContent, 'Scan ID');
+});
+
+test('an unknown URL fragment returns the application to the overview route', () => {
+  const dashboard = createDashboard(async () => jsonResponse({ success: true, data: { scans: [] } }));
+  dashboard.window.location.hash = '#unknown-page';
+  dashboard.windowListeners.hashchange();
+
+  assert.equal(dashboard.window.location.hash, '#overview');
+  assert.equal(dashboard.elements.overview.hidden, false);
+  assert.equal(dashboard.links.find((link) => link.hash === '#overview').attributes['aria-current'], 'page');
+  assert.equal(dashboard.links.find((link) => link.hash === '#scan-details').attributes['aria-current'], undefined);
+});
+
+test('browser back and forward fragment changes keep the visible view and current link synchronized', () => {
+  const dashboard = createDashboard(async () => jsonResponse({ success: true, data: { scans: [] } }));
+  const navigate = (hash) => {
+    dashboard.window.location.hash = hash;
+    dashboard.windowListeners.hashchange();
+  };
+
+  navigate('#new-scan');
+  navigate('#scan-history');
+  assert.equal(dashboard.elements['scan-history'].hidden, false);
+
+  navigate('#new-scan'); // Browser Back.
+  assert.equal(dashboard.elements['new-scan'].hidden, false);
+  assert.equal(dashboard.links.find((link) => link.hash === '#new-scan').attributes['aria-current'], 'page');
+  assert.equal(dashboard.elements['scan-history'].hidden, true);
+
+  navigate('#scan-history'); // Browser Forward.
+  assert.equal(dashboard.elements['scan-history'].hidden, false);
+  assert.equal(dashboard.links.find((link) => link.hash === '#scan-history').attributes['aria-current'], 'page');
+  assert.equal(dashboard.elements['new-scan'].hidden, true);
+});
+
+test('sidebar stays expanded with visible labels and the mobile layout retains all navigation destinations', () => {
+  assert.equal((html.match(/class="nav-label"/g) || []).length, 4);
+  assert.equal((html.match(/<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">/g) || []).length, 4);
+  assert.match(css, /\.sidebar nav a \.nav-label\s*\{[^}]*display:\s*inline/s);
+  assert.match(css, /@media\s*\(max-width:\s*850px\)[\s\S]*?\.sidebar nav ul\s*\{[^}]*grid-template-columns:\s*repeat\(4,/);
+  assert.match(css, /@media\s*\(max-width:\s*520px\)[\s\S]*?\.sidebar nav ul\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  assert.doesNotMatch(css, /sidebar-collapsed/);
 });

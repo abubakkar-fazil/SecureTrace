@@ -14,12 +14,17 @@ class MockElement {
     this.listeners = {};
     this.dataset = {};
     this.attributes = {};
+    this.style = {};
+    this.className = '';
     this.disabled = false;
     this.hidden = false;
     this.textContent = '';
     this.value = '';
     this.checked = false;
     this.parentElement = null;
+    this.href = '';
+    this.download = '';
+    this.clickCount = 0;
   }
 
   addEventListener(name, callback) {
@@ -29,6 +34,8 @@ class MockElement {
   setAttribute(name, value) {
     this.attributes[name] = value;
   }
+
+  getAttribute(name) { return this.attributes[name] ?? null; }
 
   removeAttribute(name) {
     delete this.attributes[name];
@@ -49,6 +56,14 @@ class MockElement {
 
   contains(element) {
     return this.children.some((child) => child === element || child.contains(element));
+  }
+
+  click() { this.clickCount += 1; }
+
+  remove() {
+    if (!this.parentElement) return;
+    this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+    this.parentElement = null;
   }
 
   closest(selector) {
@@ -88,18 +103,32 @@ function createDashboard(fetchImplementation) {
     'scan-form', 'start-scan-button', 'target-url', 'authorization-confirmation',
     'scan-state', 'scan-history-rows', 'previous-page', 'next-page', 'page-status',
     'scan-details-empty', 'scan-metadata', 'findings-empty', 'scan-findings',
+    'download-report-button', 'report-download-state',
     'dashboard-stats-state', 'total-scans', 'completed-scans', 'failed-scans',
     'critical-findings', 'high-findings', 'medium-findings', 'low-findings', 'info-findings',
     'recent-scans', 'recent-scans-empty',
+    'severity-empty-state',
+    ...['critical', 'high', 'medium', 'low', 'info'].flatMap((severity) => [
+      `${severity}-percentage`, `${severity}-severity-bar`, `${severity}-severity-fill`,
+    ]),
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new MockElement('div', id)]));
+  elements['download-report-button'].hidden = true;
+  elements['report-download-state'].hidden = true;
+  const createdElements = [];
+  const body = new MockElement('body', 'body');
   elements['scan-form'].tagName = 'form';
   elements['scan-history-rows'].tagName = 'tbody';
 
   const context = {
     document: {
       getElementById(id) { return elements[id]; },
-      createElement(tagName) { return new MockElement(tagName); },
+      createElement(tagName) {
+        const element = new MockElement(tagName);
+        createdElements.push(element);
+        return element;
+      },
+      body,
       querySelectorAll() { return []; },
     },
     window: {
@@ -107,6 +136,10 @@ function createDashboard(fetchImplementation) {
       addEventListener() {},
     },
     fetch: fetchImplementation,
+    URL: {
+      createObjectURL() { return 'blob:securetrace-report'; },
+      revokeObjectURL() {},
+    },
     Intl,
     Date,
     Number,
@@ -114,7 +147,7 @@ function createDashboard(fetchImplementation) {
 
   vm.runInNewContext(appScript, context, { filename: 'public/app.js' });
 
-  return { elements, context };
+  return { elements, context, createdElements, body };
 }
 
 function scan(id, overrides = {}) {
@@ -187,6 +220,7 @@ test('View Details requests both endpoints and safely renders scan metadata and 
   await flushPromises();
   const button = findButton(dashboard, 7);
   assert.equal(button.textContent, 'View Details');
+  assert.equal(dashboard.elements['download-report-button'].hidden, true);
   clickDetails(dashboard, 7);
   await flushPromises();
 
@@ -211,16 +245,89 @@ test('View Details requests both endpoints and safely renders scan metadata and 
   assert.match(findingText, /Scan ID: 7/);
   assert.match(findingText, /Rule ID: WEB-CSP/);
   assert.match(findingText, /Description: Content policy is missing\./);
-  assert.match(findingText, /Severity: medium/);
   assert.match(findingText, /Evidence: No CSP header was returned\./);
   assert.match(findingText, /Recommendation: Add a suitable content policy\./);
-  assert.match(findingText, /Status: open/);
+  assert.match(findingText, /Medium/);
+  assert.match(findingText, /open/);
   assert.match(findingText, /Created:/);
   assert.match(findingText, /Updated:/);
   assert.equal(renderedFindings.children.length, 1);
-  assert.equal(renderedFindings.children[0].children[0].textContent, unsafeTitle);
-  assert.equal(renderedFindings.children[0].children[0].children.length, 0);
+  const findingHeader = renderedFindings.children[0].children[0];
+  assert.equal(findingHeader.children[0].textContent, unsafeTitle);
+  assert.equal(findingHeader.children[0].children.length, 0, 'API title must remain text, not parsed markup');
+  assert.equal(findingHeader.children[1].children[0].className, 'severity-badge severity-medium');
+  assert.equal(findingHeader.children[1].children[0].attributes['aria-label'], 'Severity: medium');
+  assert.equal(findingHeader.children[1].children[1].attributes['aria-label'], 'Status: open');
+  assert.equal(findingHeader.children[1].children[2].className, 'finding-rule-badge');
+  assert.equal(findingHeader.children[1].children[2].textContent, 'WEB-CSP');
+  assert.equal(findingHeader.children[1].children[2].attributes['aria-label'], 'Rule ID: WEB-CSP');
   assert.equal(dashboard.elements['findings-empty'].hidden, true);
+  assert.equal(dashboard.elements['download-report-button'].hidden, false);
+});
+
+test('download button requests the report for a completed scan and shows a safe error on failure', async () => {
+  const requests = [];
+  const dashboard = createDashboard(async (url, options = {}) => {
+    requests.push({ url, options });
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [scan(17)], pagination: { limit: 20, offset: 0 } } });
+    }
+    if (url === '/api/scans/17') return jsonResponse({ success: true, data: { scan: scan(17) } });
+    if (url === '/api/scans/17/findings') {
+      return jsonResponse({ success: true, data: { scan_id: 17, findings: [] } });
+    }
+    if (url === '/api/scans/17/report.pdf') {
+      return {
+        ok: true,
+        headers: { get: () => 'application/pdf' },
+        async blob() { return new Blob(['%PDF-demo'], { type: 'application/pdf' }); },
+      };
+    }
+    throw new Error(`Unexpected mocked request: ${url}`);
+  });
+
+  await flushPromises();
+  clickDetails(dashboard, 17);
+  await flushPromises();
+  const button = dashboard.elements['download-report-button'];
+  button.listeners.click({ currentTarget: button });
+  await flushPromises();
+
+  assert.equal(requests.filter((item) => item.url === '/api/scans/17/report.pdf').length, 1);
+  assert.equal(requests.find((item) => item.url === '/api/scans/17/report.pdf').options.credentials, 'same-origin');
+  const download = dashboard.createdElements.find((element) => element.tagName === 'a');
+  assert.equal(download.download, 'securetrace-scan-17-report.pdf');
+  assert.equal(download.clickCount, 1);
+  assert.equal(dashboard.elements['report-download-state'].textContent, 'PDF report downloaded.');
+});
+
+test('report download failure does not expose server details and failed scans have no download action', async () => {
+  const dashboard = createDashboard(async (url) => {
+    if (url === '/api/scans?limit=100&offset=0') {
+      return jsonResponse({ success: true, data: { scans: [scan(18, { status: 'failed' })], pagination: { limit: 20, offset: 0 } } });
+    }
+    if (url === '/api/scans/18') return jsonResponse({ success: true, data: { scan: scan(18, { status: 'failed' }) } });
+    if (url === '/api/scans/18/findings') {
+      return jsonResponse({ success: true, data: { scan_id: 18, findings: [] } });
+    }
+    if (url === '/api/scans/18/report.pdf') {
+      return { ok: false, headers: { get: () => 'application/json' }, async json() { return { error: 'private SQL details' }; } };
+    }
+    throw new Error(`Unexpected mocked request: ${url}`);
+  });
+
+  await flushPromises();
+  clickDetails(dashboard, 18);
+  await flushPromises();
+  const button = dashboard.elements['download-report-button'];
+  assert.equal(button.hidden, true);
+
+  button.hidden = false;
+  button.dataset.scanId = '18';
+  button.listeners.click({ currentTarget: button });
+  await flushPromises();
+  assert.equal(dashboard.elements['report-download-state'].textContent, 'The PDF report could not be downloaded. Please try again.');
+  assert.equal(dashboard.elements['report-download-state'].textContent.includes('private SQL'), false);
 });
 
 test('shows an empty findings state and handles a scan without a completion time', async () => {
